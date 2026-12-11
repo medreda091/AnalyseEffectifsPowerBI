@@ -1,0 +1,184 @@
+// Mesures DAX du modèle AnalyseEffectifsPowerBI.
+// À créer une par une dans Power BI Desktop, dans une table vide "_Mesures"
+// (Accueil > Entrer des données, puis supprimer la colonne par défaut).
+// Points d'attention :
+// - l'effectif est un stock : la photographie du dernier mois du contexte,
+//   jamais la somme des mois (sinon on compte chaque salarié autant de
+//   fois qu'il y a de mois affichés) ;
+// - la masse salariale, les entrées, les sorties et les jours d'absence
+//   sont des flux : ils s'additionnent sur la période ;
+// - le turnover se lit sur 12 mois glissants, rapporté à l'effectif
+//   mensuel moyen de la même période ;
+// - le salaire moyen mélange les contrats : la variante CDI évite que
+//   les alternances tirent la moyenne vers le bas.
+// Formats conseillés indiqués en commentaire au-dessus de chaque mesure.
+
+// Effectif du dernier mois du contexte (stock, non additif).
+// Format : nombre entier
+Effectif =
+VAR DernierMois = MAX(DimMois[MoisId])
+RETURN
+    CALCULATE(
+        COUNTROWS(FaitsEffectifs),
+        ALL(DimMois),
+        DimMois[MoisId] = DernierMois
+    )
+
+// Moyenne des effectifs de fin de mois sur la période affichée.
+// Format : nombre décimal, 1 décimale
+Effectif moyen mensuel =
+AVERAGEX(VALUES(DimMois[MoisId]), [Effectif])
+
+// Format : nombre entier
+Entrées =
+SUM(FaitsEffectifs[Entree])
+
+// Format : nombre entier
+Sorties =
+SUM(FaitsEffectifs[Sortie])
+
+// Format : nombre entier
+Solde net =
+[Entrées] - [Sorties]
+
+// Turnover de la période affichée : à lire sur 12 mois.
+// Format : pourcentage, 1 décimale
+Taux de turnover =
+DIVIDE([Sorties], [Effectif moyen mensuel])
+
+// Turnover des 12 derniers mois du contexte, quel que soit le filtre
+// de mois affiché : c'est la mesure à mettre en carte.
+// Format : pourcentage, 1 décimale
+Turnover 12 mois =
+VAR DernierMois = MAX(DimMois[MoisId])
+VAR Sorties12 =
+    CALCULATE(
+        [Sorties],
+        ALL(DimMois),
+        DimMois[MoisId] > DernierMois - 12,
+        DimMois[MoisId] <= DernierMois
+    )
+VAR EffectifMoyen12 =
+    CALCULATE(
+        [Effectif moyen mensuel],
+        ALL(DimMois),
+        DimMois[MoisId] > DernierMois - 12,
+        DimMois[MoisId] <= DernierMois
+    )
+RETURN
+    DIVIDE(Sorties12, EffectifMoyen12)
+
+// Part des sorties survenues avant un an d'ancienneté : le signal
+// d'un problème d'intégration ou de recrutement.
+// Format : pourcentage, 1 décimale
+Part des sorties première année =
+DIVIDE(
+    CALCULATE([Sorties], FaitsEffectifs[AncienneteMois] < 12),
+    [Sorties]
+)
+
+// Jours d'absence rapportés aux jours ouvrés de la période.
+// Format : pourcentage, 2 décimales
+Taux d'absentéisme =
+DIVIDE(
+    SUM(FaitsEffectifs[JoursAbsence]),
+    SUM(FaitsEffectifs[JoursOuvres])
+)
+
+// Jours d'absence par salarié sur la période affichée : à lire sur
+// 12 mois pour obtenir un nombre de jours par an.
+// Format : nombre décimal, 1 décimale
+Jours d'absence par salarié =
+DIVIDE(SUM(FaitsEffectifs[JoursAbsence]), [Effectif moyen mensuel])
+
+// Format : monnaie, 0 décimale
+Masse salariale =
+SUM(FaitsEffectifs[SalaireBrut])
+
+// Masse salariale des 12 derniers mois du contexte.
+// Format : monnaie, 0 décimale
+Masse salariale 12 mois =
+VAR DernierMois = MAX(DimMois[MoisId])
+RETURN
+    CALCULATE(
+        [Masse salariale],
+        ALL(DimMois),
+        DimMois[MoisId] > DernierMois - 12,
+        DimMois[MoisId] <= DernierMois
+    )
+
+// Salaire brut mensuel moyen, tous contrats confondus.
+// Format : monnaie, 0 décimale
+Salaire brut moyen =
+AVERAGE(FaitsEffectifs[SalaireBrut])
+
+// Même mesure limitée aux CDI : comparable d'un service à l'autre,
+// sans l'effet des alternances et des CDD.
+// Format : monnaie, 0 décimale
+Salaire brut moyen CDI =
+CALCULATE([Salaire brut moyen], DimContrat[Contrat] = "CDI")
+
+// Salaire médian du dernier mois du contexte : la moitié des salariés
+// gagne moins, l'autre moitié gagne plus.
+// Format : monnaie, 0 décimale
+Salaire brut médian =
+VAR DernierMois = MAX(DimMois[MoisId])
+RETURN
+    CALCULATE(
+        MEDIAN(FaitsEffectifs[SalaireBrut]),
+        ALL(DimMois),
+        DimMois[MoisId] = DernierMois
+    )
+
+// Ancienneté médiane des salariés présents au dernier mois du contexte.
+// Format : nombre décimal, 1 décimale
+Ancienneté médiane (années) =
+VAR DernierMois = MAX(DimMois[MoisId])
+RETURN
+    DIVIDE(
+        CALCULATE(
+            MEDIAN(FaitsEffectifs[AncienneteMois]),
+            ALL(DimMois),
+            DimMois[MoisId] = DernierMois
+        ),
+        12
+    )
+
+// Part des CDD et alternances dans l'effectif du dernier mois.
+// Format : pourcentage, 1 décimale
+Part CDD et alternance =
+DIVIDE(
+    CALCULATE(
+        [Effectif],
+        DimContrat[Contrat] IN { "CDD", "Alternance" }
+    ),
+    [Effectif]
+)
+
+// Part des cadres dans l'effectif du dernier mois (taux d'encadrement
+// au sens large).
+// Format : pourcentage, 1 décimale
+Part des cadres =
+DIVIDE(
+    CALCULATE([Effectif], DimCategorie[Categorie] = "Cadres"),
+    [Effectif]
+)
+
+// Salaires moyens par genre, à afficher côte à côte avec l'écart :
+// l'écart brut dépend beaucoup de la composition des effectifs.
+// Format : monnaie, 0 décimale
+Salaire moyen femmes =
+CALCULATE([Salaire brut moyen], DimSalarie[Genre] = "Femme")
+
+// Format : monnaie, 0 décimale
+Salaire moyen hommes =
+CALCULATE([Salaire brut moyen], DimSalarie[Genre] = "Homme")
+
+// Écart relatif : positif quand les hommes gagnent plus en moyenne.
+// À comparer à l'écart à catégorie égale (segmenter par catégorie).
+// Format : pourcentage, 1 décimale
+Écart salarial femmes-hommes =
+DIVIDE(
+    [Salaire moyen hommes] - [Salaire moyen femmes],
+    [Salaire moyen hommes]
+)
